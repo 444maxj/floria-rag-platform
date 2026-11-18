@@ -1,0 +1,26 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{hyperref}
+\geometry{margin=2.5cm}
+
+\title{\textbf{Cahier des Charges - RAG Platform}}
+\author{Équipe Projet RAG}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Contexte et Objectifs}
+Ce projet vise à développer une solution complète et souveraine d'analyse documentaire intelligente (RAG) sur documents PDF.
+La solution combine la recherche lexicale (BM25) et dense (E5 / FAISS), complétée par un reranking cross-encoder et une génération locale via Ollama.
+
+\section{Architecture Technique}
+\begin{itemize}
+    \item \textbf{Backend} : FastAPI, PyMuPDF, FAISS, Sentence-Transformers, Ollama.
+    \item \textbf{Frontend} : React, Vite, TypeScript, Tailwind CSS, React-PDF.
+    \item \textbf{Évaluation} : Ragas, Recall@5, MRR, benchmarks d'ablation.
+\end{itemize}
+
+\end{document}
