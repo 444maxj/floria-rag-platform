@@ -1,113 +1,94 @@
-import React, { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, FileWarning, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
+import type { DocInfo } from "../lib/api";
+import { colorOf } from "../lib/colors";
+import { docFileUrl } from "../lib/api";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 
-// Worker configuration
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
+).toString();
 
-interface PdfViewerProps {
-  url: string;
-  currentPage: number;
-  onPageChange: (page: number) => void;
+interface Props {
+  docs: DocInfo[];
+  initialDocIndex?: number;
+  initialPage?: number;
 }
 
-export const PdfViewer: React.FC<PdfViewerProps> = ({ url, currentPage, onPageChange }) => {
+export function PdfViewer({ docs, initialDocIndex = 0, initialPage = 1 }: Props) {
+  const [activeDoc, setActiveDoc] = useState(initialDocIndex);
+  const [page, setPage] = useState(initialPage);
   const [numPages, setNumPages] = useState<number>(0);
-  const [scale, setScale] = useState<number>(1.1);
-  const [error, setError] = useState<string | null>(null);
+  const [scale, setScale] = useState(1.0);
 
-  useEffect(() => {
-    setError(null);
-  }, [url]);
+  const doc = docs[activeDoc];
 
-  const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
+  const onDocLoad = useCallback(({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
-    if (currentPage > numPages) {
-      onPageChange(1);
-    }
-  };
+    setPage(1);
+  }, []);
+
+  if (!doc) return null;
 
   return (
-    <div className="flex flex-col h-full bg-zinc-200 dark:bg-zinc-950 overflow-hidden">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 shadow-sm z-10">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-            disabled={currentPage <= 1}
-            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors cursor-pointer"
-            title="Page précédente"
-          >
-            <ChevronLeft className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
-          </button>
-
-          <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            Page {currentPage} sur {numPages || "..."}
-          </span>
-
-          <button
-            onClick={() => onPageChange(Math.min(numPages, currentPage + 1))}
-            disabled={currentPage >= numPages}
-            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors cursor-pointer"
-            title="Page suivante"
-          >
-            <ChevronRight className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
-          </button>
+    <div className="flex flex-col h-full bg-obsidian">
+      {/* Tabs */}
+      {docs.length > 1 && (
+        <div className="flex gap-1 px-2 pt-2 border-b border-white/8 overflow-x-auto">
+          {docs.map((d, i) => {
+            const col = colorOf(i);
+            return (
+              <button
+                key={d.id}
+                onClick={() => { setActiveDoc(i); setPage(1); }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg text-xs font-medium shrink-0 transition-colors
+                  ${i === activeDoc ? "bg-graphite text-bone" : "text-mist hover:text-paper"}`}
+                style={i === activeDoc ? { borderBottom: `2px solid ${col.bg}` } : {}}
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full"
+                  style={{ background: col.bg }}
+                />
+                <span className="max-w-[100px] truncate">{d.name}</span>
+              </button>
+            );
+          })}
         </div>
+      )}
 
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setScale((s) => Math.max(0.6, s - 0.15))}
-            className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
-            title="Dézoomer"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <span className="text-xs text-zinc-500 min-w-10 text-center font-mono">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            onClick={() => setScale((s) => Math.min(2.0, s + 0.15))}
-            className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
-            title="Zoomer"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-        </div>
+      {/* Controls */}
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-white/8 text-xs text-mist">
+        <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>
+          <ChevronLeft size={14} />
+        </button>
+        <span>{page} / {numPages || "…"}</span>
+        <button onClick={() => setPage((p) => Math.min(numPages, p + 1))} disabled={page >= numPages}>
+          <ChevronRight size={14} />
+        </button>
+        <div className="flex-1" />
+        <button onClick={() => setScale((s) => Math.max(0.5, s - 0.2))}><ZoomOut size={14} /></button>
+        <span>{Math.round(scale * 100)}%</span>
+        <button onClick={() => setScale((s) => Math.min(2.5, s + 0.2))}><ZoomIn size={14} /></button>
       </div>
 
-      {/* PDF render view */}
-      <div className="flex-1 overflow-auto p-4 flex justify-center items-start">
-        {error ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-red-500">
-            <FileWarning className="w-12 h-12 mb-2" />
-            <p className="text-sm font-semibold">{error}</p>
-          </div>
-        ) : (
-          <Document
-            file={url}
-            onLoadSuccess={onDocumentLoadSuccess}
-            onLoadError={(err) => setError(err.message || "Impossible de charger le PDF")}
-            loading={
-              <div className="flex items-center gap-2 p-8 text-sm text-zinc-500">
-                <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-                Chargement du document PDF...
-              </div>
-            }
-            className="shadow-xl rounded overflow-hidden"
-          >
-            <Page
-              pageNumber={currentPage}
-              scale={scale}
-              renderTextLayer={true}
-              renderAnnotationLayer={true}
-              className="bg-white"
-            />
-          </Document>
-        )}
+      {/* PDF */}
+      <div className="flex-1 overflow-auto flex justify-center p-4">
+        <Document
+          file={docFileUrl(doc.id)}
+          onLoadSuccess={onDocLoad}
+          loading={<div className="shimmer w-[500px] h-[700px]" />}
+        >
+          <Page
+            pageNumber={page}
+            scale={scale}
+            renderTextLayer
+            renderAnnotationLayer
+          />
+        </Document>
       </div>
     </div>
   );
-};
+}

@@ -1,6 +1,6 @@
 import re
 from collections import Counter
-import fitz  # PyMuPDF
+import pymupdf as fitz
 
 
 def clean(text: str) -> str:

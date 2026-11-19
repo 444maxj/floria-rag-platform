@@ -1,33 +1,61 @@
+import os
+from typing import Generator
+
 import ollama
 
-MODEL = "mistral"
-NOT_FOUND = "Je n'ai pas trouvé cette information dans le document."
+MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+NOT_FOUND = "Je n'ai pas trouvé la réponse dans les documents."
 
-SYSTEM = f"""Tu es un assistant d'analyse documentaire.
-Réponds UNIQUEMENT à partir des extraits fournis.
-Si l'information n'est pas dans les extraits, réponds exactement : "{NOT_FOUND}"
-Cite la source après chaque affirmation sous la forme [p. X].
-Réponds dans la langue de la question. Sois précis et concis."""
-
-
-def build_prompt(question: str, passages: list[dict]) -> str:
-    ctx = "\n\n".join(f"[p. {p['page']}] {p['text']}" for p in passages)
-    return f"EXTRAITS :\n{ctx}\n\nQUESTION : {question}\n\nRÉPONSE :"
+SYSTEM = """Tu es un assistant d'analyse documentaire expert.
+L'utilisateur a chargé un ou plusieurs PDF. Des extraits pertinents te sont fournis avec leur référence (numéro de document et page).
+Réponds en français, de façon concise et structurée.
+Pour chaque fait issu des documents, cite la source au format [D1 p.12] (D = numéro du document, p = page).
+Si la réponse n'est pas dans les extraits, dis-le clairement."""
 
 
-def stream_answer(question: str, passages: list[dict]):
+def build_prompt(question: str, passages: list[dict], docs: list[dict]) -> str:
+    # Build a legend: D1 = filename, D2 = ...
+    legend_lines = []
+    for i, d in enumerate(docs):
+        legend_lines.append(f"D{i+1} = {d['name']}")
+    legend = "\n".join(legend_lines)
+
+    blocks = []
+    for p in passages:
+        di = p.get("doc_index", 0)
+        label = f"[D{di+1} p.{p['page']}]"
+        blocks.append(f"{label}\n{p['text']}")
+
+    context = "\n\n---\n\n".join(blocks)
+    return f"Documents chargés :\n{legend}\n\nExtraits :\n{context}\n\nQuestion : {question}"
+
+
+def stream_answer(
+    question: str, passages: list[dict], docs: list[dict]
+) -> Generator[str, None, None]:
+    if not passages:
+        yield NOT_FOUND
+        return
+
+    prompt = build_prompt(question, passages, docs)
     stream = ollama.chat(
-        model=MODEL, stream=True, options={"temperature": 0.1},
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": build_prompt(question, passages)},
+            {"role": "user", "content": prompt},
         ],
+        stream=True,
     )
-    for part in stream:
-        yield part["message"]["content"]
+    for chunk in stream:
+        token = chunk.message.content
+        if token:
+            yield token
 
 
 def complete(prompt: str) -> str:
-    r = ollama.chat(model=MODEL, options={"temperature": 0},
-                    messages=[{"role": "user", "content": prompt}])
-    return r["message"]["content"].strip()
+    """Non-streaming completion for eval / testing."""
+    resp = ollama.chat(
+        model=MODEL,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return resp.message.content

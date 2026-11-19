@@ -1,109 +1,104 @@
-import React, { useState } from "react";
-import ReactMarkdown from "react-markdown";
-import type { ChatMessage } from "../lib/api";
-import { ChevronDown, ChevronRight, Copy, Check, FileText } from "lucide-react";
+import { useState } from "react";
+import { Copy, Check } from "lucide-react";
+import type { Msg, Source } from "../lib/api";
+import { colorOf } from "../lib/colors";
 
-interface MessageProps {
-  message: ChatMessage;
-  onPageClick?: (page: number) => void;
+// Parse [D1 p.12] style citations
+const CITE_RE = /\[D(\d+)\s+p\.(\d+)\]/g;
+
+function parseCitations(text: string, onCite: (di: number, page: number) => void) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  CITE_RE.lastIndex = 0;
+  while ((m = CITE_RE.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    const di = parseInt(m[1]) - 1;
+    const page = parseInt(m[2]);
+    const col = colorOf(di);
+    parts.push(
+      <button
+        key={m.index}
+        onClick={() => onCite(di, page)}
+        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-mono font-bold mx-0.5 cursor-pointer hover:opacity-80 transition-opacity"
+        style={{ background: col.bg + "33", color: col.bg, border: `1px solid ${col.bg}55` }}
+      >
+        {m[0]}
+      </button>
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
 }
 
-export const Message: React.FC<MessageProps> = ({ message, onPageClick }) => {
-  const isUser = message.role === "user";
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+interface Props {
+  msg: Msg;
+  onCite?: (docIndex: number, page: number) => void;
+}
+
+export function Message({ msg, onCite }: Props) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(message.content);
+  const copy = () => {
+    navigator.clipboard.writeText(msg.content);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopied(false), 1500);
   };
 
-  // Convert citation tags [p. X] into interactive buttons in text
-  const renderFormattedText = (content: string) => {
-    const parts = content.split(/(\[p\.\s*\d+\])/g);
-    return parts.map((part, index) => {
-      const match = part.match(/\[p\.\s*(\d+)\]/);
-      if (match) {
-        const pageNum = parseInt(match[1], 10);
-        return (
-          <button
-            key={index}
-            onClick={() => onPageClick && onPageClick(pageNum)}
-            className="inline-flex items-center px-1.5 py-0.5 mx-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/60 dark:text-blue-300 transition-colors cursor-pointer"
-            title={`Aller à la page ${pageNum}`}
-          >
-            p. {pageNum}
-          </button>
-        );
-      }
-      return <ReactMarkdown key={index} components={{ p: ({ children }) => <span>{children}</span> }}>{part}</ReactMarkdown>;
-    });
-  };
+  if (msg.role === "user") {
+    return (
+      <div className="flex justify-end px-4 py-1">
+        <div className="max-w-[75%] bg-white/8 rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm text-paper">
+          {msg.content}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className={`flex w-full mb-4 ${isUser ? "justify-end" : "justify-start"}`}>
-      <div
-        className={`relative max-w-[85%] rounded-2xl px-4 py-3 shadow-sm ${
-          isUser
-            ? "bg-blue-600 text-white rounded-br-none"
-            : "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-700 rounded-bl-none"
-        }`}
-      >
-        <div className="prose prose-sm dark:prose-invert max-w-none break-words leading-relaxed">
-          {renderFormattedText(message.content)}
+    <div className="group px-4 py-2">
+      <div className="max-w-3xl">
+        <div className="text-sm text-paper leading-relaxed whitespace-pre-wrap">
+          {parseCitations(msg.content, (di, page) => onCite?.(di, page))}
         </div>
 
-        {!isUser && message.content && (
-          <div className="mt-2 pt-2 border-t border-zinc-100 dark:border-zinc-700/60 flex items-center justify-between text-xs text-zinc-400">
-            <button
-              onClick={handleCopy}
-              className="flex items-center gap-1 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? "Copié !" : "Copier"}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Collapsible sources list */}
-        {!isUser && message.sources && message.sources.length > 0 && (
-          <div className="mt-3 pt-2 border-t border-zinc-100 dark:border-zinc-700">
-            <button
-              onClick={() => setSourcesOpen(!sourcesOpen)}
-              className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-            >
-              {sourcesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-              <span>Sources citées ({message.sources.length})</span>
-            </button>
-
-            {sourcesOpen && (
-              <div className="mt-2 space-y-2">
-                {message.sources.map((src, i) => (
+        {msg.sources && msg.sources.length > 0 && (
+          <details className="mt-2">
+            <summary className="text-xs text-mist cursor-pointer hover:text-paper transition-colors select-none">
+              {msg.sources.length} source{msg.sources.length > 1 ? "s" : ""}
+            </summary>
+            <div className="mt-2 space-y-1.5">
+              {msg.sources.map((s: Source, i: number) => {
+                const col = colorOf(s.doc_index);
+                return (
                   <div
                     key={i}
-                    onClick={() => onPageClick && onPageClick(src.page)}
-                    className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-700/60 text-xs hover:border-blue-300 transition-colors cursor-pointer"
+                    className="flex gap-2 text-xs text-mist rounded-lg p-2 bg-white/4"
+                    style={{ borderLeft: `3px solid ${col.bg}` }}
                   >
-                    <div className="flex items-center justify-between font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
-                      <span className="flex items-center gap-1">
-                        <FileText className="w-3.5 h-3.5 text-blue-500" />
-                        Page {src.page}
-                      </span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
-                        Score : {src.score}
-                      </span>
-                    </div>
-                    <p className="text-zinc-600 dark:text-zinc-400 line-clamp-3 italic">
-                      « {src.text} »
-                    </p>
+                    <span
+                      className="shrink-0 font-bold"
+                      style={{ color: col.bg }}
+                    >
+                      D{s.doc_index + 1} p.{s.page}
+                    </span>
+                    <span className="line-clamp-2">{s.text}</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          </details>
         )}
+
+        <button
+          onClick={copy}
+          className="mt-1 opacity-0 group-hover:opacity-100 flex items-center gap-1 text-xs text-mist hover:text-paper transition-all"
+        >
+          {copied ? <Check size={12} className="text-lime" /> : <Copy size={12} />}
+          {copied ? "Copié" : "Copier"}
+        </button>
       </div>
     </div>
   );
-};
+}

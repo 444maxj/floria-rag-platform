@@ -1,1 +1,74 @@
 @import "tailwindcss";
+
+@theme {
+  --color-coral: #eb5757;
+  --color-atmos: #0d0e10;
+  --color-obsidian: #111214;
+  --color-graphite: #1c1d1f;
+  --color-ash: #2a2b2e;
+  --color-fog: #3e4044;
+  --color-mist: #6b6e75;
+  --color-paper: #c8cad0;
+  --color-bone: #e8eaed;
+  --color-void: #07080a;
+  --color-lime: #4ecb71;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--color-atmos);
+  color: var(--color-bone);
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Spotlight effect */
+.spot {
+  position: relative;
+  overflow: hidden;
+}
+.spot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    400px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(255,255,255,0.045) 0%,
+    transparent 70%
+  );
+  transition: opacity 0.3s;
+  z-index: 0;
+}
+
+/* Shimmer skeleton */
+@keyframes shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.shimmer {
+  background: linear-gradient(90deg, #1c1d1f 25%, #2a2b2e 50%, #1c1d1f 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s infinite;
+  border-radius: 6px;
+}
+
+/* Glass card */
+.glass {
+  background: rgba(8,9,10,0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255,255,255,0.07);
+}
+
+/* Hairline border */
+.hairline {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }

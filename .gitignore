@@ -5,3 +5,5 @@ dist/
 backend/data/uploads/
 *.index
 .env
+data/app.db
+data/docs/

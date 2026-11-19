@@ -1,116 +1,191 @@
 import os
-os.environ["HF_HOME"] = "E:/huggingface_cache"
-os.environ["TEMP"] = "E:/temp"
-os.environ["TMP"] = "E:/temp"
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+# Force large caches to E: before any heavy imports
+os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
+os.environ.setdefault("TEMP", r"E:\temp")
+os.environ.setdefault("TMP", r"E:\temp")
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-import json, shutil, uuid
+import shutil
+import uuid
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel
-from src.pipeline import RAG
 
-app = FastAPI(title="rag_patform API")
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from src import db
+from src.pipeline import ChatRAG, index_document, DOCS_DIR
+
+UPLOAD_DIR = Path("data/uploads")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="RAG Platform v2")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_methods=["*"], allow_headers=["*"],
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-UPLOADS = Path("data/uploads")
-UPLOADS.mkdir(parents=True, exist_ok=True)
-META_FILE = UPLOADS / "metadata.json"
-
-DOCS: dict[str, RAG] = {}
-
-def load_meta() -> dict:
-    if META_FILE.exists():
-        try:
-            return json.loads(META_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
-
-def save_meta(data: dict):
-    META_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-NAMES: dict[str, str] = load_meta()
+# in-memory cache: chat_id → ChatRAG
+RAGS: dict[str, ChatRAG] = {}
 
 
-def get_or_load_rag(doc_id: str) -> RAG:
-    if doc_id in DOCS:
-        return DOCS[doc_id]
-    path = UPLOADS / f"{doc_id}.pdf"
-    if not path.exists():
-        raise HTTPException(404, "Document introuvable sur le disque")
-    try:
-        rag = RAG.from_path(str(path))
-        DOCS[doc_id] = rag
-        return rag
-    except Exception as e:
-        raise HTTPException(500, f"Erreur lors du chargement du document: {e}")
+@app.on_event("startup")
+def startup():
+    db.init()
 
 
-class AskIn(BaseModel):
-    question: str
-    history: list[dict] = []
+def _invalidate(chat_id: str):
+    RAGS.pop(chat_id, None)
 
 
-def sse(event: str, data) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+def _get_rag(chat_id: str) -> ChatRAG:
+    if chat_id not in RAGS:
+        docs = db.list_docs(chat_id)
+        if not docs:
+            raise HTTPException(404, "No documents in this conversation.")
+        RAGS[chat_id] = ChatRAG(docs)
+    return RAGS[chat_id]
 
 
-@app.post("/api/documents")
-def upload(file: UploadFile = File(...)):
-    if file.content_type != "application/pdf":
-        raise HTTPException(400, "Seuls les fichiers PDF sont acceptés")
-    doc_id = uuid.uuid4().hex
-    path = UPLOADS / f"{doc_id}.pdf"
-    with path.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
-    try:
-        DOCS[doc_id] = RAG.from_path(str(path))
-    except ValueError as e:
-        path.unlink(missing_ok=True)
-        raise HTTPException(422, str(e))
-    NAMES[doc_id] = file.filename
-    save_meta(NAMES)
-    return {"id": doc_id, "name": file.filename, "pages": DOCS[doc_id].n_pages}
-
-
-@app.get("/api/documents")
-def list_docs():
-    results = []
-    for doc_id, name in NAMES.items():
-        if (UPLOADS / f"{doc_id}.pdf").exists():
-            results.append({"id": doc_id, "name": name})
-    return results
-
-
-@app.get("/api/documents/{doc_id}/file")
-def get_file(doc_id: str):
-    path = UPLOADS / f"{doc_id}.pdf"
-    if not path.exists():
-        raise HTTPException(404)
-    return FileResponse(path, media_type="application/pdf")
-
-
-@app.post("/api/documents/{doc_id}/ask")
-def ask(doc_id: str, body: AskIn):
-    rag = get_or_load_rag(doc_id)
-
-    def stream():
-        sources, tokens = rag.ask_stream(body.question, body.history)
-        yield sse("sources", sources)
-        for t in tokens:
-            yield sse("token", t)
-        yield sse("done", "")
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
-
+# ── Health ────────────────────────────────────────────────────────────────────
 
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+# ── Chats ─────────────────────────────────────────────────────────────────────
+
+@app.post("/api/chats", status_code=201)
+def create_chat():
+    return db.create_chat()
+
+
+@app.get("/api/chats")
+def list_chats():
+    return db.list_chats()
+
+
+@app.get("/api/chats/{chat_id}")
+def get_chat(chat_id: str):
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(404, "Chat not found")
+    return chat
+
+
+class RenameBody(BaseModel):
+    title: str
+
+
+@app.patch("/api/chats/{chat_id}")
+def rename_chat(chat_id: str, body: RenameBody):
+    db.rename_chat(chat_id, body.title)
+    return {"ok": True}
+
+
+@app.delete("/api/chats/{chat_id}", status_code=204)
+def delete_chat(chat_id: str):
+    # purge all doc files
+    for doc in db.list_docs(chat_id):
+        doc_dir = DOCS_DIR / doc["id"]
+        if doc_dir.exists():
+            shutil.rmtree(doc_dir)
+        pdf = UPLOAD_DIR / f"{doc['id']}.pdf"
+        if pdf.exists():
+            pdf.unlink()
+    _invalidate(chat_id)
+    db.delete_chat(chat_id)
+
+
+# ── Documents ─────────────────────────────────────────────────────────────────
+
+@app.post("/api/chats/{chat_id}/documents", status_code=201)
+async def upload_docs(chat_id: str, files: list[UploadFile] = File(...)):
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(404, "Chat not found")
+
+    result = []
+    for f in files:
+        doc_id = uuid.uuid4().hex
+        pdf_path = UPLOAD_DIR / f"{doc_id}.pdf"
+        with open(pdf_path, "wb") as out:
+            out.write(await f.read())
+        try:
+            n_pages = index_document(str(pdf_path), doc_id)
+        except Exception as e:
+            pdf_path.unlink(missing_ok=True)
+            raise HTTPException(422, f"Indexing failed: {e}")
+        result.append(db.add_doc(chat_id, doc_id, f.filename or doc_id, n_pages))
+
+    _invalidate(chat_id)
+    return result
+
+
+@app.delete("/api/chats/{chat_id}/documents/{doc_id}", status_code=204)
+def remove_doc(chat_id: str, doc_id: str):
+    doc_dir = DOCS_DIR / doc_id
+    if doc_dir.exists():
+        shutil.rmtree(doc_dir)
+    pdf = UPLOAD_DIR / f"{doc_id}.pdf"
+    if pdf.exists():
+        pdf.unlink()
+    _invalidate(chat_id)
+    db.delete_doc(doc_id)
+
+
+@app.get("/api/documents/{doc_id}/file")
+def get_doc_file(doc_id: str):
+    path = UPLOAD_DIR / f"{doc_id}.pdf"
+    if not path.exists():
+        raise HTTPException(404, "File not found")
+    return FileResponse(str(path), media_type="application/pdf")
+
+
+# ── Ask (SSE) ─────────────────────────────────────────────────────────────────
+
+class AskBody(BaseModel):
+    question: str
+    history: list[dict] = []
+
+
+@app.post("/api/chats/{chat_id}/ask")
+def ask(chat_id: str, body: AskBody):
+    rag = _get_rag(chat_id)
+    passages, gen = rag.ask_stream(body.question, body.history)
+
+    # Build sources for saving
+    sources = [
+        {
+            "doc_index": p.get("doc_index", 0),
+            "doc_name": p.get("doc_name", ""),
+            "page": p["page"],
+            "text": p["text"][:300],
+        }
+        for p in passages
+    ]
+
+    # Save user message
+    db.add_message(chat_id, "user", body.question)
+
+    # Auto-rename on first user message if still default title
+    chat = db.get_chat(chat_id)
+    if chat and chat["title"] == "Nouvelle conversation":
+        db.auto_rename(chat_id, body.question)
+
+    full_answer: list[str] = []
+
+    def event_stream():
+        for token in gen:
+            full_answer.append(token)
+            yield f"data: {token}\n\n"
+        # save assistant message after stream finishes
+        db.add_message(chat_id, "assistant", "".join(full_answer), sources)
+        yield f"event: sources\ndata: {__import__('json').dumps(sources, ensure_ascii=False)}\n\n"
+        yield "event: done\ndata: \n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")

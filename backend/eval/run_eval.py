@@ -1,29 +1,55 @@
-import json, time
-from src.pipeline import RAG
+"""Simple eval script for v2 pipeline."""
+import sys, os
+os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
+os.environ.setdefault("TEMP", r"E:\temp")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent))
+
+import json
+from pathlib import Path
+from src.pipeline import index_document, ChatRAG
+
+QA_FILE = Path("data/eval/qa.json")
+UPLOAD_DIR = Path("data/uploads")
+
 
 def main():
-    qa = json.load(open("data/eval/qa.json", encoding="utf-8"))
-    rags: dict[str, RAG] = {}
-    hits, rr, lat = [], [], []
+    if not QA_FILE.exists():
+        print("No QA file found at", QA_FILE)
+        return
 
-    for item in qa:
-        if not item.get("gold_pages"):
+    with open(QA_FILE, encoding="utf-8") as f:
+        qa_items = json.load(f)
+
+    results = []
+    for item in qa_items:
+        pdf = UPLOAD_DIR / item["pdf"]
+        if not pdf.exists():
+            print(f"Skipping {item['pdf']} (not found)")
             continue
-        rag = rags.setdefault(item["doc"], RAG.from_path(f"data/uploads/{item['doc']}"))
-        t = time.time()
-        passages = rag.retrieve(item["question"], top_n=5)
-        lat.append(time.time() - t)
-        pages = [p["page"] for p in passages]
-        hits.append(any(g in pages for g in item["gold_pages"]))
-        rank = next((i + 1 for i, p in enumerate(pages) if p in item["gold_pages"]), None)
-        rr.append(1 / rank if rank else 0)
 
-    if hits:
-        print(f"Recall@5 : {sum(hits)/len(hits):.2%}")
-        print(f"MRR      : {sum(rr)/len(rr):.3f}")
-        print(f"Latence retrieval moyenne : {sum(lat)/len(lat):.2f}s")
-    else:
-        print("Aucune question avec gold_pages trouvée dans le jeu de test.")
+        doc_id = "eval_" + pdf.stem
+        try:
+            n_pages = index_document(str(pdf), doc_id)
+        except Exception as e:
+            print(f"Index failed for {item['pdf']}: {e}")
+            continue
+
+        rag = ChatRAG([{"id": doc_id, "name": item["pdf"], "pages": n_pages}])
+        passages, gen = rag.ask_stream(item["question"], [])
+        answer = "".join(gen)
+        results.append({
+            "question": item["question"],
+            "answer": answer,
+            "expected": item.get("answer", ""),
+            "sources": [{"page": p["page"]} for p in passages],
+        })
+        print(f"Q: {item['question'][:60]}")
+        print(f"A: {answer[:120]}\n")
+
+    out = Path("data/eval/results.json")
+    out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Results written to {out}")
+
 
 if __name__ == "__main__":
     main()
