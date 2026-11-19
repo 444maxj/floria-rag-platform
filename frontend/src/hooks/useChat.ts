@@ -29,22 +29,25 @@ export function useChat(docId: string | null) {
         history: currentHistory,
         onSources: (sources: Source[]) => {
           setMessages((prev) => {
-            const next = [...prev];
-            const last = next[next.length - 1];
-            if (last && last.role === "assistant") {
-              last.sources = sources;
+            if (prev.length === 0) return prev;
+            const last = prev[prev.length - 1];
+            if (last.role === "assistant") {
+              return [...prev.slice(0, -1), { ...last, sources }];
             }
-            return next;
+            return prev;
           });
         },
         onToken: (token: string) => {
           setMessages((prev) => {
-            const next = [...prev];
-            const last = next[next.length - 1];
-            if (last && last.role === "assistant") {
-              last.content += token;
+            if (prev.length === 0) return prev;
+            const last = prev[prev.length - 1];
+            if (last.role === "assistant") {
+              return [
+                ...prev.slice(0, -1),
+                { ...last, content: last.content + token },
+              ];
             }
-            return next;
+            return prev;
           });
         },
         onDone: () => {

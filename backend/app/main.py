@@ -1,3 +1,9 @@
+import os
+os.environ["HF_HOME"] = "E:/huggingface_cache"
+os.environ["TEMP"] = "E:/temp"
+os.environ["TMP"] = "E:/temp"
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+
 import json, shutil, uuid
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
@@ -15,8 +21,36 @@ app.add_middleware(
 
 UPLOADS = Path("data/uploads")
 UPLOADS.mkdir(parents=True, exist_ok=True)
+META_FILE = UPLOADS / "metadata.json"
+
 DOCS: dict[str, RAG] = {}
-NAMES: dict[str, str] = {}
+
+def load_meta() -> dict:
+    if META_FILE.exists():
+        try:
+            return json.loads(META_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+def save_meta(data: dict):
+    META_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+NAMES: dict[str, str] = load_meta()
+
+
+def get_or_load_rag(doc_id: str) -> RAG:
+    if doc_id in DOCS:
+        return DOCS[doc_id]
+    path = UPLOADS / f"{doc_id}.pdf"
+    if not path.exists():
+        raise HTTPException(404, "Document introuvable sur le disque")
+    try:
+        rag = RAG.from_path(str(path))
+        DOCS[doc_id] = rag
+        return rag
+    except Exception as e:
+        raise HTTPException(500, f"Erreur lors du chargement du document: {e}")
 
 
 class AskIn(BaseModel):
@@ -42,12 +76,17 @@ def upload(file: UploadFile = File(...)):
         path.unlink(missing_ok=True)
         raise HTTPException(422, str(e))
     NAMES[doc_id] = file.filename
+    save_meta(NAMES)
     return {"id": doc_id, "name": file.filename, "pages": DOCS[doc_id].n_pages}
 
 
 @app.get("/api/documents")
 def list_docs():
-    return [{"id": i, "name": NAMES[i]} for i in DOCS]
+    results = []
+    for doc_id, name in NAMES.items():
+        if (UPLOADS / f"{doc_id}.pdf").exists():
+            results.append({"id": doc_id, "name": name})
+    return results
 
 
 @app.get("/api/documents/{doc_id}/file")
@@ -60,9 +99,7 @@ def get_file(doc_id: str):
 
 @app.post("/api/documents/{doc_id}/ask")
 def ask(doc_id: str, body: AskIn):
-    rag = DOCS.get(doc_id)
-    if not rag:
-        raise HTTPException(404, "Document introuvable")
+    rag = get_or_load_rag(doc_id)
 
     def stream():
         sources, tokens = rag.ask_stream(body.question, body.history)
