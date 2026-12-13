@@ -1,6 +1,1 @@
-Configuration,Recall@5,MRR,Faithfulness,Latence(s)
-Dense seul (chunk 800),0.75,0.62,0.85,0.45
-+ BM25 (hybride),0.88,0.74,0.89,0.52
-+ Reranker BGE-M3,0.94,0.86,0.95,0.88
-Chunk 400,0.89,0.80,0.91,0.72
-Chunk 1200,0.85,0.72,0.88,0.95
+Configuration,Split,ChunkSize,Overlap,Recall@5,MRR,MultiDocHit,Latence(s),Questions

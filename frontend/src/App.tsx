@@ -13,27 +13,38 @@ import "./index.css";
 export default function App() {
   const ws = useWorkspace();
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [pdfOpen, setPdfOpen] = useState(false);
-  const [pdfDocIndex, setPdfDocIndex] = useState(0);
-  const [pdfPage, setPdfPage] = useState(1);
-  const [activeCitations, setActiveCitations] = useState<{ docIndex: number; page: number }[]>([]);
+  const [viewer, setViewer] = useState<{ docId: string; page: number } | null>(null);
+  const [activeCitations, setActiveCitations] = useState<{ docId: string; page: number }[]>([]);
   const spotRef = useRef<HTMLDivElement>(null);
+
+  // Close viewer when switching conversation
+  useEffect(() => {
+    setViewer(null);
+    setActiveCitations([]);
+  }, [ws.activeId]);
+
+  // Close viewer if the displayed document was deleted
+  useEffect(() => {
+    if (viewer && !ws.docs.some((d) => d.id === viewer.docId)) {
+      setViewer(null);
+      setActiveCitations([]);
+    }
+  }, [viewer, ws.docs]);
 
   // Spotlight
   useEffect(() => {
     if (spotRef.current) return initSpot(spotRef.current);
   }, []);
 
-  const openPdf = (_doc: DocInfo, index: number, page = 1) => {
-    setPdfDocIndex(index);
-    setPdfPage(page);
-    setPdfOpen(true);
+  const openPdf = (doc: DocInfo, page = 1) => {
+    setViewer({ docId: doc.id, page });
   };
 
-  const handleCite = (docIndex: number, page: number) => {
-    setActiveCitations([{ docIndex, page }]);
-    if (ws.docs[docIndex]) {
-      openPdf(ws.docs[docIndex], docIndex, page);
+  const handleCite = (docId: string, page: number) => {
+    setActiveCitations([{ docId, page }]);
+    const doc = ws.docs.find((d) => d.id === docId);
+    if (doc) {
+      openPdf(doc, page);
     }
   };
 
@@ -91,7 +102,7 @@ export default function App() {
         {/* Chat area + PDF */}
         <div className="flex-1 flex min-h-0">
           {/* Chat */}
-          <div className={`flex-1 relative min-w-0 ${pdfOpen ? "max-w-[55%]" : ""}`}>
+          <div className={`flex-1 relative min-w-0 ${viewer ? "max-w-[55%]" : ""}`}>
             {ws.activeId ? (
               <ChatPanel
                 docs={ws.docs}
@@ -100,7 +111,7 @@ export default function App() {
                 uploading={ws.uploading}
                 onAddFiles={(files) => ws.addFiles(files)}
                 onRemoveDoc={ws.removeDocument}
-                onSelectDoc={(doc, i) => openPdf(doc, i)}
+                onSelectDoc={(doc) => openPdf(doc)}
                 onSend={ws.send}
                 onCite={handleCite}
               />
@@ -114,7 +125,7 @@ export default function App() {
 
           {/* PDF drawer */}
           <AnimatePresence>
-            {pdfOpen && ws.docs.length > 0 && (
+            {viewer && ws.docs.some((d) => d.id === viewer.docId) && (
               <motion.div
                 key="pdf"
                 initial={{ x: "100%" }}
@@ -124,15 +135,16 @@ export default function App() {
                 className="w-[45%] border-l border-white/8 relative z-10 bg-obsidian"
               >
                 <button
-                  onClick={() => setPdfOpen(false)}
+                  onClick={() => setViewer(null)}
                   className="absolute top-2 right-2 z-10 p-1 rounded hover:bg-white/10 text-mist"
                 >
                   <X size={14} />
                 </button>
                 <PdfViewer
                   docs={ws.docs}
-                  initialDocIndex={pdfDocIndex}
-                  initialPage={pdfPage}
+                  docId={viewer.docId}
+                  page={viewer.page}
+                  onChange={(docId, page) => setViewer({ docId, page })}
                 />
               </motion.div>
             )}

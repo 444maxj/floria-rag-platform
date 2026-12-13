@@ -8,7 +8,11 @@ services:
     build: ./backend
     environment:
       - OLLAMA_HOST=http://ollama:11434
-    volumes: ["./backend/data:/app/data"]
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2}
+      - HF_HOME=/root/.cache/huggingface
+    volumes:
+      - ./backend/data:/app/data
+      - hf_cache:/root/.cache/huggingface
     depends_on: [ollama]
     ports: ["8000:8000"]
 
@@ -19,3 +23,4 @@ services:
 
 volumes:
   ollama:
+  hf_cache:

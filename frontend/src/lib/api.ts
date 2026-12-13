@@ -1,7 +1,7 @@
 const BASE = "/api";
 
 export interface DocInfo { id: string; name: string; pages: number }
-export interface Source { doc_index: number; doc_name: string; page: number; text: string }
+export interface Source { doc_id?: string; doc_index: number; doc_name: string; page: number; text: string; score?: number }
 export interface Msg { role: "user" | "assistant"; content: string; sources?: Source[] | null }
 export interface ChatSummary { id: string; title: string; updated_at: number; doc_count: number }
 export interface ChatFull extends ChatSummary { documents: DocInfo[]; messages: Msg[] }

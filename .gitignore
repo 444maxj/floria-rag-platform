@@ -3,7 +3,11 @@ __pycache__/
 node_modules/
 dist/
 backend/data/uploads/
+backend/data/docs/
+backend/data/app.db
+backend/*.log
+backend/*.err
+frontend/*.log
+frontend/*.err
 *.index
 .env
-data/app.db
-data/docs/

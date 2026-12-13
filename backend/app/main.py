@@ -1,8 +1,9 @@
 import os
-# Force large caches to E: before any heavy imports
-os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
-os.environ.setdefault("TEMP", r"E:\temp")
-os.environ.setdefault("TMP", r"E:\temp")
+# Force large caches to E: on Windows unless overridden by environment
+if os.name == "nt":
+    os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
+    os.environ.setdefault("TEMP", r"E:\temp")
+    os.environ.setdefault("TMP", r"E:\temp")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import shutil
@@ -17,7 +18,7 @@ from pydantic import BaseModel
 from src import db
 from src.pipeline import ChatRAG, index_document, DOCS_DIR
 
-UPLOAD_DIR = Path("data/uploads")
+UPLOAD_DIR = Path(os.getenv("RAG_UPLOAD_DIR", "data/uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="RAG Platform v2")
@@ -158,13 +159,15 @@ def ask(chat_id: str, body: AskBody):
     rag = _get_rag(chat_id)
     passages, gen = rag.ask_stream(body.question, body.history)
 
-    # Build sources for saving
+    # Build sources for saving (always persist doc_id so resolution never depends on array position)
     sources = [
         {
+            "doc_id": p["doc_id"],
             "doc_index": p.get("doc_index", 0),
             "doc_name": p.get("doc_name", ""),
             "page": p["page"],
             "text": p["text"][:300],
+            "score": round(float(p.get("score", 0.0)), 3),
         }
         for p in passages
     ]

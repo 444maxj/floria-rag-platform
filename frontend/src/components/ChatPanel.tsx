@@ -21,7 +21,7 @@ interface Props {
   onRemoveDoc: (id: string) => void;
   onSelectDoc: (doc: DocInfo, index: number) => void;
   onSend: (q: string) => void;
-  onCite?: (docIndex: number, page: number) => void;
+  onCite?: (docId: string, page: number) => void;
 }
 
 export function ChatPanel({
@@ -94,7 +94,7 @@ export function ChatPanel({
         )}
 
         {messages.map((m, i) => (
-          <Message key={i} msg={m} onCite={onCite} />
+          <Message key={i} msg={m} docs={docs} onCite={onCite} />
         ))}
 
         {streaming && messages[messages.length - 1]?.role === "assistant" &&

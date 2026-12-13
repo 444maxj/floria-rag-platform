@@ -1,10 +1,12 @@
 import os
-os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
-os.environ.setdefault("TEMP", r"E:\temp")
-os.environ.setdefault("TMP", r"E:\temp")
+if os.name == "nt":
+    os.environ.setdefault("HF_HOME", r"E:\huggingface_cache")
+    os.environ.setdefault("TEMP", r"E:\temp")
+    os.environ.setdefault("TMP", r"E:\temp")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import json
+import re
 import numpy as np
 from pathlib import Path
 from typing import Generator
@@ -17,7 +19,7 @@ from .extract import extract_pdf
 from .chunk import make_chunks as chunk_pages
 from .generate import stream_answer
 
-DOCS_DIR = Path("data/docs")
+DOCS_DIR = Path(os.getenv("RAG_DOCS_DIR", "data/docs"))
 EMBED_MODEL = os.getenv("EMBED_MODEL", "intfloat/multilingual-e5-base")
 RERANK_MODEL = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 
@@ -45,13 +47,23 @@ def _embed(texts: list[str]) -> np.ndarray:
     return vecs.astype("float32")
 
 
-def index_document(pdf_path: str, doc_id: str) -> int:
-    """Extract, chunk, embed a PDF and persist to data/docs/{doc_id}/."""
-    out = DOCS_DIR / doc_id
+def _tok(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def index_document(
+    pdf_path: str,
+    doc_id: str,
+    chunk_size: int = 800,
+    overlap: int = 150,
+    docs_dir: Path | None = None,
+) -> int:
+    """Extract, chunk, embed a PDF and persist to docs_dir/{doc_id}/."""
+    out = (docs_dir or DOCS_DIR) / doc_id
     out.mkdir(parents=True, exist_ok=True)
 
     pages = extract_pdf(pdf_path)
-    chunks = chunk_pages(pages)
+    chunks = chunk_pages(pages, chunk_size=chunk_size, overlap=overlap)
 
     texts = [c["text"] for c in chunks]
     vecs = _embed(texts)
@@ -63,9 +75,9 @@ def index_document(pdf_path: str, doc_id: str) -> int:
     return len({p["page"] for p in pages})
 
 
-def load_document(doc_id: str) -> dict:
+def load_document(doc_id: str, docs_dir: Path | None = None) -> dict:
     """Return {chunks, vecs} for a previously indexed doc."""
-    out = DOCS_DIR / doc_id
+    out = (docs_dir or DOCS_DIR) / doc_id
     with open(out / "chunks.json", encoding="utf-8") as f:
         chunks = json.load(f)
     vecs = np.load(str(out / "emb.npy"))
@@ -75,7 +87,9 @@ def load_document(doc_id: str) -> dict:
 class ChatRAG:
     """Multi-document RAG for one conversation."""
 
-    def __init__(self, docs: list[dict]):
+    VALID_MODES = ("bm25", "dense", "hybrid", "hybrid_rerank")
+
+    def __init__(self, docs: list[dict], docs_dir: Path | None = None):
         """
         docs: list of {id, name} dicts (from db.list_docs)
         Loads each doc's chunks+vecs and builds merged FAISS + BM25.
@@ -86,7 +100,7 @@ class ChatRAG:
 
         all_vecs = []
         for di, doc in enumerate(docs):
-            data = load_document(doc["id"])
+            data = load_document(doc["id"], docs_dir=docs_dir)
             for c in data["chunks"]:
                 self.chunks.append(c)
                 self.doc_index.append(di)
@@ -100,40 +114,71 @@ class ChatRAG:
         self.index = faiss.IndexFlatIP(dim)
         self.index.add(all_vecs_np)
 
-        tokenized = [c["text"].lower().split() for c in self.chunks]
+        tokenized = [_tok(c["text"]) for c in self.chunks]
         self.bm25 = BM25Okapi(tokenized)
 
     # ------------------------------------------------------------------ #
 
-    def retrieve(self, query: str, k_candidates: int = 20, top_n: int = 5) -> list[dict]:
-        emb = _get_emb()
-        qvec = emb.encode(
-            [f"query: {query}"], normalize_embeddings=True, show_progress_bar=False
-        ).astype("float32")
+    def retrieve(
+        self,
+        query: str,
+        k_candidates: int = 20,
+        top_n: int = 5,
+        mode: str = "hybrid_rerank",
+    ) -> list[dict]:
+        if mode not in self.VALID_MODES:
+            raise ValueError(f"Unsupported mode {mode!r}; expected one of {self.VALID_MODES}")
 
         k = min(k_candidates, len(self.chunks))
-        _, dense_ids = self.index.search(qvec, k)
-        dense_set = {int(i): rank for rank, i in enumerate(dense_ids[0])}
+        n_out = min(top_n, len(self.chunks))
 
-        bm25_scores = self.bm25.get_scores(query.lower().split())
-        bm25_ranked = sorted(range(len(self.chunks)), key=lambda i: -bm25_scores[i])[:k]
-        bm25_set = {i: rank for rank, i in enumerate(bm25_ranked)}
+        if mode == "bm25":
+            bm25_scores = self.bm25.get_scores(_tok(query))
+            top_indices = sorted(range(len(self.chunks)), key=lambda i: -bm25_scores[i])[:n_out]
+            ranked = [(i, float(bm25_scores[i])) for i in top_indices]
+        elif mode == "dense":
+            qvec = _get_emb().encode(
+                [f"query: {query}"], normalize_embeddings=True, show_progress_bar=False
+            ).astype("float32")
+            dense_scores, dense_ids = self.index.search(qvec, n_out)
+            ranked = [
+                (int(i), float(s))
+                for i, s in zip(dense_ids[0], dense_scores[0])
+                if int(i) >= 0
+            ]
+        else:
+            qvec = _get_emb().encode(
+                [f"query: {query}"], normalize_embeddings=True, show_progress_bar=False
+            ).astype("float32")
+            _, dense_ids = self.index.search(qvec, k)
+            dense_set = {int(i): rank for rank, i in enumerate(dense_ids[0]) if int(i) >= 0}
 
-        # Reciprocal Rank Fusion
-        all_ids = set(dense_set) | set(bm25_set)
-        rrf = {i: (1 / (60 + dense_set.get(i, k)) + 1 / (60 + bm25_set.get(i, k)))
-               for i in all_ids}
-        candidates = sorted(rrf, key=lambda i: -rrf[i])[:k]
+            bm25_scores = self.bm25.get_scores(_tok(query))
+            bm25_ranked = sorted(range(len(self.chunks)), key=lambda i: -bm25_scores[i])[:k]
+            bm25_set = {i: rank for rank, i in enumerate(bm25_ranked)}
 
-        pairs = [(query, self.chunks[i]["text"]) for i in candidates]
-        rerank_scores = _get_rerank().predict(pairs)
-        ranked = sorted(zip(candidates, rerank_scores), key=lambda x: -x[1])[:top_n]
+            # Reciprocal Rank Fusion
+            all_ids = set(dense_set) | set(bm25_set)
+            rrf = {
+                i: (1 / (60 + dense_set.get(i, k)) + 1 / (60 + bm25_set.get(i, k)))
+                for i in all_ids
+            }
+            candidates = sorted(rrf, key=lambda i: -rrf[i])[:k]
+
+            if mode == "hybrid":
+                ranked = [(i, float(rrf[i])) for i in candidates[:n_out]]
+            else:
+                pairs = [(query, self.chunks[i]["text"]) for i in candidates]
+                rerank_scores = _get_rerank().predict(pairs)
+                ranked = sorted(zip(candidates, rerank_scores), key=lambda x: -x[1])[:n_out]
 
         results = []
         for idx, score in ranked:
+            meta = self.doc_meta[self.doc_index[idx]]
             c = dict(self.chunks[idx])
+            c["doc_id"] = meta["id"]
             c["doc_index"] = self.doc_index[idx]
-            c["doc_name"] = self.doc_meta[self.doc_index[idx]]["name"]
+            c["doc_name"] = meta["name"]
             c["score"] = float(score)
             results.append(c)
         return results

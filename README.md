@@ -4,7 +4,7 @@ Plateforme d'analyse et d'interrogation de documents PDF en langage naturel util
 
 ## Architecture
 
-- **Backend :** FastAPI, PyMuPDF, LangChain Text Splitters, BM25, FAISS, Sentence-Transformers (`intfloat/multilingual-e5-base`), Cross-Encoder (`BAAI/bge-reranker-v2-m3`), Ollama (`mistral` / `llama3.2`).
+- **Backend :** FastAPI, PyMuPDF, LangChain Text Splitters, BM25, FAISS, Sentence-Transformers (`intfloat/multilingual-e5-base`), Cross-Encoder (`BAAI/bge-reranker-v2-m3`), Ollama (`llama3.2` par défaut, configurable via `OLLAMA_MODEL`).
 - **Frontend :** React 19 + TypeScript + Vite + Tailwind CSS + Lucide Icons + React-PDF.
 - **Évaluation :** Ragas, métriques Recall@k, MRR, latence.
 - **Conteneurisation :** Docker & Docker Compose (Backend, Frontend, Ollama).
@@ -16,9 +16,9 @@ Plateforme d'analyse et d'interrogation de documents PDF en langage naturel util
 ### 1. Prérequis
 - **Python 3.11**
 - **Node.js 20+**
-- **Ollama** installé et en cours d'exécution avec le modèle `mistral` :
+- **Ollama** installé et en cours d'exécution avec le modèle par défaut `llama3.2` (ou `mistral` en définissant `OLLAMA_MODEL=mistral`) :
   ```powershell
-  ollama pull mistral
+  ollama pull llama3.2
   ```
 
 ### 2. Lancer le Backend

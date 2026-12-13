@@ -1,16 +1,29 @@
 [
   {
-    "doc": "sample.pdf",
+    "docs": ["sample.pdf"],
     "question": "Quelle méthode est proposée par les auteurs ?",
     "reference_answer": "La méthode proposée combine la recherche dense et la recherche lexicale BM25 avec reranking.",
-    "gold_pages": [1],
-    "type": "factuelle"
+    "gold_pages": [{"doc": "sample.pdf", "page": 1}],
+    "type": "factuelle",
+    "split": "dev"
   },
   {
-    "doc": "sample.pdf",
+    "docs": ["doc_a.pdf", "doc_b.pdf"],
+    "question": "Comparez les résultats présentés dans les deux documents.",
+    "reference_answer": null,
+    "gold_pages": [
+      {"doc": "doc_a.pdf", "page": 2},
+      {"doc": "doc_b.pdf", "page": 4}
+    ],
+    "type": "multi_doc",
+    "split": "test"
+  },
+  {
+    "docs": ["sample.pdf"],
     "question": "Quel est le prix du Bitcoin en 2030 ?",
     "reference_answer": null,
     "gold_pages": [],
-    "type": "sans_reponse"
+    "type": "sans_reponse",
+    "split": "test"
   }
 ]

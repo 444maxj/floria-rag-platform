@@ -1,0 +1,77 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{listings}
+\geometry{margin=2.5cm}
+
+\title{\textbf{Plateforme d'Analyse Documentaire Intelligente (RAG Local Multi-Documents)}}
+\author{Équipe Projet RAG}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\chapter{Introduction et Problématique}
+L'exploitation de corpus documentaires au format PDF (articles scientifiques, rapports techniques, supports de cours) nécessite des outils capables de retrouver rapidement l'information exacte tout en garantissant la confidentialité des données et la vérifiabilité des réponses. Ce projet conçoit et implémente une plateforme RAG (\textit{Retrieval-Augmented Generation}) entièrement locale et souveraine, prenant en charge plusieurs conversations et plusieurs documents PDF par conversation, avec citations cliquables synchronisées sur le visualiseur PDF.
+
+\chapter{Architecture Technique}
+
+\section{Vue d'ensemble}
+La plateforme repose sur une architecture découplée en trois couches :
+\begin{itemize}
+    \item \textbf{Backend (Python 3.11 / FastAPI)} : extraction PDF (PyMuPDF), découpage (\textit{chunking}), indexation dense et lexicale, reranking cross-encoder, persistance SQLite et streaming SSE (\textit{Server-Sent Events}).
+    \item \textbf{Inférence LLM locale (Ollama)} : génération de réponses ancrées dans les extraits récupérés via le modèle \texttt{llama3.2} par défaut (configurable via la variable d'environnement \texttt{OLLAMA\_MODEL}).
+    \item \textbf{Frontend (React 19 / TypeScript / Tailwind CSS / Three.js)} : interface multi-conversations, gestionnaire de documents, citations interactives, visionneuse PDF synchronisée (\texttt{react-pdf}) et constellation 3D interactive.
+\end{itemize}
+
+\section{Modèle de données et persistance (SQLite + Disque)}
+Pour concilier rapidité d'exécution et persistance entre redémarrages, l'état applicatif est stocké dans une base SQLite (\texttt{backend/data/app.db}) selon trois tables reliées par clés étrangères en cascade :
+\begin{itemize}
+    \item \texttt{chats(id, title, created\_at, updated\_at)} : métadonnées de chaque conversation.
+    \item \texttt{documents(id, chat\_id, name, pages, created\_at)} : PDF rattachés à une conversation.
+    \item \texttt{messages(id, chat\_id, role, content, sources, created\_at)} : historique des échanges et sources JSON associées.
+\end{itemize}
+
+Afin d'éviter le recalcul des vecteurs à chaque question ou reconnexion, chaque PDF est indexé \textbf{une seule fois} lors de son dépôt dans \texttt{data/docs/\{doc\_id\}/} sous la forme de deux artefacts : \texttt{chunks.json} (segments textuels et numéros de page) et \texttt{emb.npy} (matrice d'embeddings normalisés L2). Lorsqu'une conversation est interrogée, la classe \texttt{ChatRAG} charge les artefacts de ses documents et construit en mémoire l'index fusionné de la conversation.
+
+\section{Pipeline d'extraction, d'indexation et de récupération}
+\subsection{Extraction et nettoyage (\texttt{extract.py}, \texttt{chunk.py})}
+Le texte est extrait page par page via PyMuPDF (\texttt{pymupdf}). Un prétraitement supprime les césures en fin de ligne, normalise les espaces et élimine automatiquement les lignes répétées (en-têtes et pieds de page apparaissant sur plus de 50\,\% des pages lorsque le document comporte au moins 4 pages). Les documents purement scannés sans couche texte déclenchent une erreur explicite. Le découpage utilise \texttt{RecursiveCharacterTextSplitter} (\texttt{chunk\_size=800}, \texttt{overlap=150} par défaut) tout en conservant la provenance (\texttt{page}, \texttt{source}).
+
+\subsection{Recherche hybride et Reranking (\texttt{pipeline.py})}
+Le module de récupération combine quatre configurations progressives pour permettre une étude d'ablation contrôlée :
+\begin{enumerate}
+    \item \textbf{BM25 seul} : score lexical \texttt{BM25Okapi} sur tokens normalisés.
+    \item \textbf{Dense seul} : recherche par produit scalaire sur vecteurs normalisés (\texttt{faiss.IndexFlatIP}) avec le modèle multilingue \texttt{intfloat/multilingual-e5-base} (préfixes asymétriques \texttt{passage:} et \texttt{query:}).
+    \item \textbf{Hybride (RRF)} : fusion par \textit{Reciprocal Rank Fusion} ($\text{score}(d) = \sum_{r} \frac{1}{60 + \text{rang}_r(d)}$) des $k=20$ meilleurs candidats denses et BM25.
+    \item \textbf{Hybride + Reranker} (configuration de production) : réordonnancement des $k$ candidats par le cross-encoder \texttt{BAAI/bge-reranker-v2-m3} afin de sélectionner les $n=5$ passages finaux.
+\end{enumerate}
+
+\section{Génération, Streaming SSE et Traçabilité par \texttt{doc\_id}}
+La génération s'appuie sur un prompt système strict imposant le format de citation \texttt{[D<num> p.<page>]} accompagné d'une légende des documents chargés. Les jetons sont transmis en temps réel via SSE (\texttt{/api/chats/\{chat\_id\}/ask}), suivis d'un événement \texttt{sources}.
+
+Chaque source enregistrée en base conserve l'identifiant unique \texttt{doc\_id} (en plus de \texttt{doc\_index}, \texttt{doc\_name}, \texttt{page} et \texttt{score}). Côté frontend, la résolution des citations s'effectue exclusivement par \texttt{doc\_id} et jamais par position dans le tableau des documents : la suppression d'un document en cours de conversation ne provoque donc aucune redirection erronée des anciennes citations.
+
+\section{Conteneurisation et Portabilité}
+L'ensemble est conteneurisable via \texttt{docker-compose.yml} (services \texttt{ollama}, \texttt{api} et \texttt{web} sous Nginx avec \texttt{proxy\_buffering off} pour préserver le streaming SSE). Tous les répertoires de stockage (\texttt{RAG\_DB\_PATH}, \texttt{RAG\_DOCS\_DIR}, \texttt{RAG\_UPLOAD\_DIR}, \texttt{HF\_HOME}) et le modèle (\texttt{OLLAMA\_MODEL}) sont paramétrables par variables d'environnement, et les chemins Windows (\texttt{E:\textbackslash}) ne s'appliquent que lorsque \texttt{os.name == "nt"}.
+
+\chapter{Protocole d'Évaluation et Résultats}
+
+\section{Méthodologie}
+\begin{itemize}
+    \item \textbf{Vérité terrain par pages (\texttt{gold\_pages})} : annotation par document et numéro de page plutôt que par extrait brut, afin de maintenir la comparabilité lorsque la taille des chunks varie.
+    \item \textbf{Séparation \texttt{dev} / \texttt{test}} : réglage des hyperparamètres sur le sous-ensemble \texttt{dev} et évaluation finale sur le sous-ensemble \texttt{test} réservé.
+    \item \textbf{Métriques} : Recall@5, MRR (\textit{Mean Reciprocal Rank}), \textit{MultiDocHit@5} (taux de sélection du bon document en contexte multi-PDF) et latence moyenne de récupération via \texttt{backend/eval/run\_eval.py}.
+    \item \textbf{Évaluation de génération} : métriques RAGAS (\textit{faithfulness}, \textit{answer relevancy}, \textit{context precision}) complétées par une vérification manuelle d'un échantillon de 20 réponses et la mesure du taux de refus sur les questions sans réponse.
+\end{itemize}
+
+\section{Résultats et Étude d'Ablation}
+\textit{Section à compléter après exécution de \texttt{python -m eval.run\_eval --ablation --csv ../docs/results.csv} sur le jeu de test annoté complet.}
+
+\end{document}

@@ -5,6 +5,7 @@ import { colorOf } from "../lib/colors";
 
 interface NodeData {
   position: [number, number, number];
+  docId: string;
   docIndex: number;
   page: number;
 }
@@ -15,7 +16,7 @@ function Sphere({
   busy,
 }: {
   nodes: NodeData[];
-  activeCitations: { docIndex: number; page: number }[];
+  activeCitations: { docId: string; page: number }[];
   busy: boolean;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
@@ -48,7 +49,7 @@ function Sphere({
 
     nodes.forEach((n, i) => {
       const isCited = activeCitations.some(
-        (a) => a.docIndex === n.docIndex && a.page === n.page
+        (a) => a.docId === n.docId && a.page === n.page
       );
       const s = isCited ? 1.5 : 0.5;
       dummy.position.set(...n.position);
@@ -85,7 +86,7 @@ function Sphere({
 
 interface Props {
   docs: { id: string; name: string; pages: number }[];
-  activeCitations: { docIndex: number; page: number }[];
+  activeCitations: { docId: string; page: number }[];
   busy: boolean;
 }
 
@@ -104,6 +105,7 @@ export function Constellation({ docs, activeCitations, busy }: Props) {
             r * Math.sin(phi) * Math.sin(theta),
             r * Math.cos(phi),
           ],
+          docId: doc.id,
           docIndex: di,
           page: pg,
         });

@@ -1,8 +1,8 @@
-import json, sqlite3, time, uuid
+import json, os, sqlite3, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-DB = "data/app.db"
+DB = os.getenv("RAG_DB_PATH", "data/app.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats(
