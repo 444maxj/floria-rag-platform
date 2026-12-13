@@ -7,9 +7,9 @@
   --color-graphite: #1c1d1f;
   --color-ash: #2a2b2e;
   --color-fog: #3e4044;
-  --color-mist: #6b6e75;
-  --color-paper: #c8cad0;
-  --color-bone: #e8eaed;
+  --color-mist: #9b97b8;
+  --color-paper: #e4e1f5;
+  --color-bone: #f4f2ff;
   --color-void: #07080a;
   --color-lime: #4ecb71;
 }
@@ -55,14 +55,6 @@ body {
   border-radius: 6px;
 }
 
-/* Glass card */
-.glass {
-  background: rgba(8,9,10,0.72);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255,255,255,0.07);
-}
-
 /* Hairline border */
 .hairline {
   box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
@@ -72,3 +64,84 @@ body {
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+/* ── Thème Iridescent ────────────────────────────────────────────────────── */
+
+@theme {
+  --color-atmos: #0b0a1a;
+  --color-obsidian: #12102a;
+  --color-graphite: #242144;
+  --color-coral: #ffc2f0;
+  --color-lime: #9ff3ff;
+}
+
+:root {
+  --irid: linear-gradient(110deg, #9ff3ff, #b7a4ff, #ffc2f0, #fff3b0);
+}
+
+body {
+  background:
+    radial-gradient(circle at 15% 10%, #2b1d5c, transparent 45%),
+    radial-gradient(circle at 90% 90%, #0d4a55, transparent 45%),
+    #0b0a1a fixed;
+  color: #f4f2ff;
+}
+
+.glass {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(#17152df2, #17152df2) padding-box,
+    linear-gradient(135deg, #9ff3ff, #b7a4ff, #ffc2f0, #fff3b0) border-box;
+  box-shadow: 0 30px 60px -20px #000;
+}
+
+/* Bouton principal en relief */
+.irid-btn {
+  background: var(--irid);
+  color: #14122a;
+  border: 0;
+  box-shadow: 0 5px 0 #5b4bb0;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.irid-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #5b4bb0;
+}
+
+/* Passage cité ou message de l'utilisateur */
+.irid-mark {
+  background: var(--irid);
+  color: #14122a;
+}
+
+/* Animation de surlignage progressif du passage cité */
+@keyframes iridSweep {
+  0%   { background-size: 0% 100%; }
+  100% { background-size: 100% 100%; }
+}
+.irid-highlight {
+  background-image: var(--irid);
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+  color: #14122a;
+  padding: 1px 4px;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: iridSweep 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Surlignage du passage dans la visionneuse PDF (TextLayer) */
+.react-pdf__Page__textContent span.pdf-cite-hl {
+  background: linear-gradient(
+    110deg,
+    rgba(159, 243, 255, 0.58),
+    rgba(183, 164, 255, 0.52),
+    rgba(255, 194, 240, 0.58),
+    rgba(255, 243, 176, 0.55)
+  );
+  border-radius: 3px;
+  border-bottom: 2px solid rgba(124, 58, 237, 0.65);
+  box-shadow: 0 0 10px rgba(159, 243, 255, 0.45);
+}

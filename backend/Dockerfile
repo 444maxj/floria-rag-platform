@@ -1,6 +1,9 @@
 FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
+# This service runs embedding and reranking on CPU; install PyTorch's CPU wheel
+# before the remaining requirements so pip does not pull CUDA runtime packages.
+RUN pip install --no-cache-dir torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 EXPOSE 8000

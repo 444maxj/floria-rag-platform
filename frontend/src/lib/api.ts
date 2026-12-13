@@ -1,7 +1,7 @@
 const BASE = "/api";
 
 export interface DocInfo { id: string; name: string; pages: number }
-export interface Source { doc_id?: string; doc_index: number; doc_name: string; page: number; text: string; score?: number }
+export interface Source { doc_id?: string; doc_index: number; doc_name: string; page: number; text: string; highlight?: string; score?: number }
 export interface Msg { role: "user" | "assistant"; content: string; sources?: Source[] | null }
 export interface ChatSummary { id: string; title: string; updated_at: number; doc_count: number }
 export interface ChatFull extends ChatSummary { documents: DocInfo[]; messages: Msg[] }
@@ -28,9 +28,13 @@ export const deleteChat = (id: string) =>
 export const uploadDocs = (chatId: string, files: File[]): Promise<DocInfo[]> => {
   const fd = new FormData();
   files.forEach((f) => fd.append("files", f));
-  return fetch(`${BASE}/chats/${chatId}/documents`, { method: "POST", body: fd }).then((r) =>
-    r.json()
-  );
+  return fetch(`${BASE}/chats/${chatId}/documents`, { method: "POST", body: fd }).then(async (r) => {
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body.detail || `Upload failed (HTTP ${r.status})`);
+    }
+    return r.json();
+  });
 };
 
 export const removeDoc = (chatId: string, docId: string) =>
@@ -62,6 +66,12 @@ export function askStream(
     const dec = new TextDecoder();
     let buf = "";
     let eventName = "message";
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      callbacks.onDone();
+    };
 
     while (true) {
       const { done, value } = await reader.read();
@@ -80,12 +90,12 @@ export function askStream(
           } else if (eventName === "sources") {
             try { callbacks.onSources(JSON.parse(payload)); } catch {}
           } else if (eventName === "done") {
-            callbacks.onDone();
+            finish();
           }
           eventName = "message";
         }
       }
     }
-    callbacks.onDone();
+    finish();
   }).catch((e) => callbacks.onError(String(e)));
 }

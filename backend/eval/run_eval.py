@@ -70,7 +70,9 @@ def _ensure_indexed(
         print(f"[SKIP] Fichier introuvable : {pdf_path}")
         return None
 
-    key = f"{pdf_name}_{chunk_size}_{overlap}"
+    with pdf_path.open("rb") as source:
+        content_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    key = f"{pdf_name}_{content_hash}_{chunk_size}_{overlap}"
     doc_id = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
     doc_cache = cache_dir / doc_id
     meta_file = doc_cache / "meta.json"

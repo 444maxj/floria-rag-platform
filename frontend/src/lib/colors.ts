@@ -1,13 +1,11 @@
-// Document color palette (index → Tailwind-compatible values)
+// Iridescent palette (index → colors matching goal UI)
 export const DOC_COLORS = [
-  { bg: "#eb5757", text: "#fff", label: "coral" },
-  { bg: "#4f8ef7", text: "#fff", label: "blue" },
-  { bg: "#f7c948", text: "#000", label: "gold" },
-  { bg: "#4ecb71", text: "#000", label: "lime" },
-  { bg: "#c084fc", text: "#fff", label: "purple" },
-  { bg: "#fb923c", text: "#fff", label: "orange" },
-  { bg: "#38bdf8", text: "#000", label: "sky" },
-  { bg: "#f472b6", text: "#fff", label: "pink" },
+  { bg: "#9ff3ff", text: "#14122a", label: "cyan" },
+  { bg: "#ffc2f0", text: "#14122a", label: "pink" },
+  { bg: "#b7a4ff", text: "#14122a", label: "violet" },
+  { bg: "#fff3b0", text: "#14122a", label: "gold" },
+  { bg: "#7ef7c9", text: "#14122a", label: "mint" },
+  { bg: "#ffb88c", text: "#14122a", label: "peach" },
 ];
 
 export function colorOf(index: number) {

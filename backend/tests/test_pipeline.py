@@ -60,6 +60,8 @@ def _patch_models(monkeypatch):
     rerank = _FakeReranker()
     monkeypatch.setattr(pipeline, "_get_emb", lambda: emb)
     monkeypatch.setattr(pipeline, "_get_rerank", lambda: rerank)
+    monkeypatch.setattr(app_main, "_get_emb", lambda: emb)
+    monkeypatch.setattr(app_main, "_get_rerank", lambda: rerank)
 
 
 def test_extract_and_chunk():
@@ -114,7 +116,7 @@ def test_retrieve_modes_and_multi_doc(tmp_path, monkeypatch):
 
 def test_delete_document_preserves_old_citation_doc_id(tmp_path, monkeypatch):
     _patch_models(monkeypatch)
-    monkeypatch.setattr(pipeline, "stream_answer", lambda q, p, d: iter(["Réponse [D2 p.1]"]))
+    monkeypatch.setattr(pipeline, "stream_answer", lambda q, p, d, **kw: iter(["Réponse [D2 p.1]"]))
     monkeypatch.setattr(db, "DB", str(tmp_path / "app.db"))
     monkeypatch.setattr(pipeline, "DOCS_DIR", tmp_path / "docs")
     monkeypatch.setattr(app_main, "DOCS_DIR", tmp_path / "docs")
@@ -140,7 +142,7 @@ def test_delete_document_preserves_old_citation_doc_id(tmp_path, monkeypatch):
 
         d1_id, d2_id = uploaded[0]["id"], uploaded[1]["id"]
 
-        resp = client.post(f"/api/chats/{cid}/ask", json={"question": "Parle de SQLite", "history": []})
+        resp = client.post(f"/api/chats/{cid}/ask", json={"question": "Parle du document SQLite", "history": []})
         assert resp.status_code == 200
 
         history_before = client.get(f"/api/chats/{cid}").json()
@@ -218,3 +220,86 @@ def test_run_eval_metrics_single_and_multi_doc(tmp_path, monkeypatch):
     assert s["recall_at_k"] == 1.0
     assert s["mrr"] == 1.0
     assert s["multi_doc_hit"] == 1.0
+
+
+def test_off_topic_returns_not_found(tmp_path, monkeypatch):
+    _patch_models(monkeypatch)
+    docs_dir = tmp_path / "docs"
+    p1 = _make_pdf(tmp_path / "solar.pdf", ["Centrale solaire photovoltaique 450 MW."])
+    n1 = pipeline.index_document(str(p1), "doc-solar", docs_dir=docs_dir)
+    rag = pipeline.ChatRAG([{"id": "doc-solar", "name": "solar.pdf", "pages": n1}], docs_dir=docs_dir)
+
+    sources, tokens = rag.ask_stream("prix bitcoin 2030", [])
+    assert sources == []
+    assert "".join(tokens) == pipeline.NOT_FOUND
+
+
+def test_typo_and_accent_recovery(tmp_path, monkeypatch):
+    _patch_models(monkeypatch)
+    docs_dir = tmp_path / "docs"
+    p1 = _make_pdf(
+        tmp_path / "cv.pdf",
+        [
+            "Recherche un stage de fin d'études de six mois en intelligence artificielle.",
+            "Expérience en bases de données et systèmes distribués.",
+        ],
+    )
+    p2 = _make_pdf(
+        tmp_path / "solar.pdf",
+        [
+            "Capacité de stockage par batterie lithium-ion de 120 MWh.",
+            "Production photovoltaïque annuelle.",
+        ],
+    )
+    n1 = pipeline.index_document(str(p1), "doc-cv", docs_dir=docs_dir)
+    n2 = pipeline.index_document(str(p2), "doc-solar", docs_dir=docs_dir)
+    rag = pipeline.ChatRAG(
+        [
+            {"id": "doc-cv", "name": "cv.pdf", "pages": n1},
+            {"id": "doc-solar", "name": "solar.pdf", "pages": n2},
+        ],
+        docs_dir=docs_dir,
+    )
+
+    # Misspelled query + missing accents
+    cleaned = rag._normalize_query_for_llm("uel type de satge en intelligenc etudes ?")
+    assert cleaned.lower().startswith("quel type de stage")
+    res = rag.retrieve("capacite batrie photovoltaique", top_n=2, mode="bm25")
+    assert res[0]["doc_id"] == "doc-solar"
+
+
+def test_extract_highlight_picks_answering_sentence():
+    chunk = (
+        "MERYEM MARJANA BELBIAD\n"
+        "Temara, Maroc | +212 639 741 435\n"
+        "PROFIL Étudiante en dernière année du cycle ingénieur en IA à l'EMSI Rabat.\n"
+        "Recherche un stage de fin d'études (PFE) de six mois, à partir de février 2027."
+    )
+    excerpt, hl = pipeline.extract_highlight(
+        chunk,
+        "Quel type de stage recherche la candidate et à partir de quelle date ?",
+        "Elle recherche un stage PFE de six mois à partir de février 2027 [D1 p.1].",
+    )
+    assert "février 2027" in hl
+    assert "stage" in hl.lower()
+    assert hl in excerpt
+
+
+def test_summary_question_includes_opening_chunk(tmp_path, monkeypatch):
+    _patch_models(monkeypatch)
+    docs_dir = tmp_path / "docs"
+    p1 = _make_pdf(
+        tmp_path / "cv.pdf",
+        [
+            "MERYEM MARJANA BELBIAD - Etudiante ingenieur en IA et donnees.",
+            "Competences techniques: Python, SQL, Docker, FastAPI.",
+            "Application de questions-reponses sur documents PDF.",
+        ],
+    )
+    n1 = pipeline.index_document(str(p1), "doc-cv", docs_dir=docs_dir)
+    rag = pipeline.ChatRAG([{"id": "doc-cv", "name": "cv.pdf", "pages": n1}], docs_dir=docs_dir)
+
+    monkeypatch.setattr(pipeline, "stream_answer", lambda q, p, d, **kw: iter(["CV IA [D1 p.1]"]))
+    sources, tokens = rag.ask_stream("Quel est le sujet principal de ce document ?", [], top_n=2)
+    assert "".join(tokens) == "CV IA [D1 p.1]"
+    assert "MERYEM MARJANA BELBIAD" in sources[0]["text"]
